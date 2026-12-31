@@ -1,0 +1,6 @@
+target/
+.sweat/
+.tears/
+*.lock
+*.tmp
+node_modules/

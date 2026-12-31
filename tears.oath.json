@@ -1,0 +1,18 @@
+{
+  "assumptions": [
+    "the page draws what the Blood code reports; drawing itself is not covered by these tests",
+    "the dish is a rectangle whose size the page chooses"
+  ],
+  "requirements": [
+    { "id": "shareable", "test": "the same seed and the same food grow the same network" },
+    { "id": "seeds-differ", "test": "different seeds grow different networks" },
+    { "id": "seeks-food", "test": "vessels grow toward food" },
+    { "id": "eats", "test": "food is used up when a vessel reaches it" },
+    { "id": "murray", "test": "a parent vessel cubed equals its children cubed" },
+    { "id": "cut", "test": "cutting a vessel removes everything past the cut and nothing else" },
+    { "id": "heals", "test": "a cut network grows back toward food" },
+    { "id": "pulse", "test": "the pulse reaches near vessels before far ones" },
+    { "id": "stays-inside", "test": "no vessel leaves the dish" },
+    { "id": "bounded", "test": "growth stops at the vessel limit" }
+  ]
+}
