@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Plexus, a living network of blood vessels</title>
+<meta name="description" content="Feed a living network of blood vessels, cut it, and watch it heal.">
+<meta name="theme-color" content="#5a2027">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="plexus.js"></script>
+</head>
+<body>
+<h1 class="unseen">Plexus</h1>
+<p class="unseen" id="keys">Arrow keys move the marker, and Shift makes bigger steps. Enter or Space uses the chosen tool. F chooses food and C chooses cut. X cuts at the marker with either tool.</p>
+
+<canvas id="dish" tabindex="0" role="application" aria-label="Dish of living vessels" aria-describedby="keys"></canvas>
+<svg id="overlay" aria-hidden="true">
+  <polyline id="stroke"/>
+  <g id="marker" hidden><circle r="15"/><path d="M-22 0h12M10 0h12M0-22v12M0 10v12"/></g>
+</svg>
+
+<p id="note" role="status"></p>
+
+<div id="dock">
+  <div id="rate-panel" hidden>
+    <label for="rate">Heart rate <output id="rate-text" for="rate">60 a minute</output></label>
+    <input id="rate" type="range" min="30" max="180" step="1" value="60">
+    <label class="check"><input id="pulse" type="checkbox" checked> Show the pulse</label>
+  </div>
+  <div id="tools" role="toolbar" aria-label="Tools">
+    <button id="feed" aria-pressed="true" title="Drop food (F)">
+      <svg viewBox="0 0 24 24"><path d="M12 3.5c3.4 4.2 5.6 7.2 5.6 10.4a5.6 5.6 0 0 1-11.2 0C6.4 10.7 8.6 7.7 12 3.5Z"/><path d="M9.3 14.3a2.8 2.8 0 0 0 2.3 2.6"/></svg>
+      <span>Feed</span></button>
+    <button id="cut" aria-pressed="false" title="Cut vessels (C), or drag with the right button">
+      <svg viewBox="0 0 24 24"><path d="M4 20 14.5 9.5M12.3 7.3 17 2.7c2.6 1.8 4 4.1 4.3 6.8l-4.6 2.2Z"/></svg>
+      <span>Cut</span></button>
+    <i></i>
+    <button id="heart" aria-expanded="false" aria-controls="rate-panel" title="Heart rate">
+      <svg viewBox="0 0 24 24"><path d="M12 20C6.5 16 3.5 12.8 3.5 9.2A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8.5 2.2C20.5 12.8 17.5 16 12 20Z"/></svg>
+      <span id="heart-text">60 bpm</span></button>
+    <i></i>
+    <button id="fresh" title="Start over with a new seed">
+      <svg viewBox="0 0 24 24"><path d="M12 21v-9M12 14c0-4.5-2.5-7-7.5-7 0 4.7 2.7 7 7.5 7ZM12 11c0-4.3 2.5-7 7.5-7 0 4.6-2.7 7-7.5 7Z"/></svg>
+      <span>New</span></button>
+    <button id="share" title="Share a link to this seed">
+      <svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7L12.4 6M14 10a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l1.2-1.3"/></svg>
+      <span>Share</span></button>
+    <button id="save" title="Save the picture as an SVG file">
+      <svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M4.5 19.5h15"/></svg>
+      <span>Save</span></button>
+  </div>
+</div>
+<noscript>Plexus needs JavaScript to run.</noscript>
+</body>
+</html>

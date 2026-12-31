@@ -1,0 +1,145 @@
+namespace plexus
+
+// What the page can call. The page keeps the number `plexus_new` returns and
+// passes it to every other call.
+
+/// Numbers written for each vessel and each food.
+pub const VESSEL_FIELDS: u64 = 10
+pub const FOOD_FIELDS: u64 = 4
+
+@export("plexus_new")
+pub fn plexus_new(width: f32, height: f32, seed: u32) -> u64 {
+    std.hot.box_new(Dish.new(width, height, seed))
+}
+
+@export("plexus_free")
+pub fn plexus_free(dish: u64) { let _ = std.hot.try_box_drop<Dish>(dish) }
+
+@export("plexus_step")
+pub fn plexus_step(dish: u64, ticks: u32) {
+    std.hot.with_box_mut<Dish, ()>(dish) { mut d =>
+        for _ in 0..ticks {
+            d.step()
+        }
+    }
+}
+
+@export("plexus_drop")
+pub fn plexus_drop(dish: u64, x: f32, y: f32) -> bool {
+    std.hot.with_box_mut<Dish, bool>(dish) { mut d => d.drop_food(Point { x, y }) }
+}
+
+@export("plexus_cut")
+pub fn plexus_cut(dish: u64, ax: f32, ay: f32, bx: f32, by: f32) -> u32 {
+    std.hot.with_box_mut<Dish, u32>(dish) { mut d =>
+        d.cut(Point { x: ax, y: ay }, Point { x: bx, y: by }).to_u32()
+    }
+}
+
+@export("plexus_snip")
+pub fn plexus_snip(dish: u64, x: f32, y: f32, reach: f32) -> u32 {
+    std.hot.with_box_mut<Dish, u32>(dish) { mut d => d.snip(Point { x, y }, reach).to_u32() }
+}
+
+@export("plexus_rate")
+pub fn plexus_rate(dish: u64, per_minute: f32) {
+    std.hot.with_box_mut<Dish, ()>(dish) { mut d => d.heart.set_rate(per_minute) }
+}
+
+@export("plexus_vessel_limit")
+pub fn plexus_vessel_limit() -> u32 { VESSEL_LIMIT.to_u32() }
+
+@export("plexus_food_limit")
+pub fn plexus_food_limit() -> u32 { FOOD_LIMIT.to_u32() }
+
+/// Writes every vessel into `out` and returns how many there are. For each:
+/// start x, y; end x, y; radius at the start, at the end; pulse at the start,
+/// at the end; life from 1 to 0; and the index of its parent.
+@export("plexus_vessels")
+pub fn plexus_vessels(dish: u64, mut out: [f32]) -> u32 {
+    let d = std.hot.box_take<Dish>(dish)
+    let n = d.write_vessels(mut out)
+    std.hot.box_put(dish, move d)
+    n.to_u32()
+}
+
+/// Writes every food into `out` and returns how many there are. For each:
+/// x, y, how much is left, and 1 if a visitor dropped it.
+@export("plexus_foods")
+pub fn plexus_foods(dish: u64, mut out: [f32]) -> u32 {
+    let d = std.hot.box_take<Dish>(dish)
+    let n = d.write_foods(mut out)
+    std.hot.box_put(dish, move d)
+    n.to_u32()
+}
+
+pub fn Dish.write_vessels(dish: Dish, mut out: [f32]) -> u64 {
+    let n = std.num.min(dish.vessels.len(), out.len() / VESSEL_FIELDS)
+    let glows: Vec<f32> = [dish.glow(i) for i in 0..n]
+    let smooth = dish.smooth_line()
+    for i in 0..n {
+        let v = dish.vessels[i]
+        let parent = dish.vessels[v.parent]
+        let life: f32 = match v.life {
+            .Fed => 1.0,
+            .Withering { left } => left.to_f32() / WITHER_TICKS.to_f32(),
+        }
+        // A new piece slides out of its parent instead of appearing whole.
+        let grown = ((dish.tick - v.born).to_f32() / GROW_EVERY.to_f32()).min(1.0)
+        // Thick vessels flare into their branches.
+        let flare = parent.radius.min(v.radius * 1.5).max(v.radius)
+        let shrink = 0.35 + 0.65 * life
+        let o = i * VESSEL_FIELDS
+        let from = smooth[v.parent]
+        let to = smooth[i]
+        out[o] = from.x
+        out[o + 1] = from.y
+        out[o + 2] = from.x + (to.x - from.x) * grown
+        out[o + 3] = from.y + (to.y - from.y) * grown
+        out[o + 4] = flare * shrink
+        out[o + 5] = v.radius * shrink
+        out[o + 6] = if v.life == .Fed { glows[v.parent] } else { 0.0 }
+        out[o + 7] = glows[i]
+        out[o + 8] = life
+        out[o + 9] = v.parent.to_f32()
+    }
+    n
+}
+
+/// Where to draw the end of each vessel. Every bend is eased halfway toward
+/// the line between its neighbors, so vessels curve instead of zigzagging.
+fn Dish.smooth_line(dish: Dish) -> Vec<Point> {
+    let line: Vec<Point> = [v.at for v in dish.vessels]
+    for _ in 0..3 {
+        let next = line.clone()
+        for i in 1..dish.vessels.len() {
+            let v = dish.vessels[i]
+            // The first child of a vessel is the one that carries its line on.
+            if v.parent > 0 && next[v.parent].x == line[v.parent].x {
+                let bend = line[v.parent]
+                let before = line[dish.vessels[v.parent].parent]
+                // A new piece eases in as it grows, so nothing jumps.
+                let age = ((dish.tick - v.born).to_f32() / 40.0).min(1.0)
+                next[v.parent] = Point {
+                    x: bend.x + ((before.x + line[i].x) / 2.0 - bend.x) * 0.5 * age
+                    y: bend.y + ((before.y + line[i].y) / 2.0 - bend.y) * 0.5 * age
+                }
+            }
+        }
+        line = move next
+    }
+    line
+}
+
+pub fn Dish.write_foods(dish: Dish, mut out: [f32]) -> u64 {
+    let n = std.num.min(dish.foods.len(), out.len() / FOOD_FIELDS)
+    for i in 0..n {
+        let f = dish.foods[i]
+        let o = i * FOOD_FIELDS
+        out[o] = f.at.x
+        out[o + 1] = f.at.y
+        out[o + 2] = f.left
+        out[o + 3] = if f.source == .Visitor { 1.0 } else { 0.0 }
+    }
+    n
+}

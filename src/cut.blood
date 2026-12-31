@@ -1,0 +1,110 @@
+namespace plexus
+
+// Cutting. A severed vessel and everything past it loses its supply at once,
+// then withers and is removed.
+
+/// Cuts every vessel that the stroke from `a` to `b` crosses.
+/// Returns how many pieces lost their supply.
+pub fn Dish.cut(mut dish: Dish, a: Point, b: Point) -> u64 {
+    let severed: Vec<bool> = [
+        i > 0 && crosses(a, b, dish.vessels[dish.vessels[i].parent].at, dish.vessels[i].at)
+        for i in 0..dish.vessels.len()
+    ]
+    dish.sever(move severed)
+}
+
+/// Cuts the one living vessel closest to `at`, if it is within `reach`.
+pub fn Dish.snip(mut dish: Dish, at: Point, reach: f32) -> u64 {
+    let best: u64 = 0
+    let gap = reach
+    for i in 1..dish.vessels.len() {
+        let v = dish.vessels[i]
+        let d = from_line(at, dish.vessels[v.parent].at, v.at)
+        if v.life == .Fed && d <= gap {
+            best = i
+            gap = d
+        }
+    }
+    if best == 0 { return 0 }
+    let severed = Vec.filled<bool>(dish.vessels.len(), false)
+    severed[best] = true
+    dish.sever(move severed)
+}
+
+/// Parents come before children, so one pass carries the loss all the way out.
+fn Dish.sever(mut dish: Dish, move severed: Vec<bool>) -> u64 {
+    let lost: u64 = 0
+    for i in 1..dish.vessels.len() {
+        let v = dish.vessels[i]
+        if v.life == .Fed && (severed[i] || severed[v.parent]) {
+            // Only the first piece past the cut leaves a living parent behind.
+            if dish.vessels[v.parent].life == .Fed {
+                let parent = dish.vessels[v.parent]
+                dish.vessels[v.parent].children = parent.children - 1
+                if parent.children == 1 { dish.vessels[v.parent].want = 1.0 }
+            }
+            severed[i] = true
+            dish.vessels[i].life = .Withering { left: WITHER_TICKS }
+            lost = lost + 1
+        }
+    }
+    if lost > 0 {
+        dish.balance()
+        dish.find_closest()
+    }
+    lost
+}
+
+/// Ages the severed vessels and removes the ones that are gone.
+pub fn Dish.wither(mut dish: Dish) {
+    let gone = false
+    for v in mut dish.vessels {
+        if v.life is .Withering(left) {
+            v.life = .Withering { left: left - 1 }
+            if left == 1 { gone = true }
+        }
+    }
+    if !gone { return }
+    let kept: Vec<Vessel> = []
+    let moved = Vec.filled<u64>(dish.vessels.len(), 0)
+    for i in 0..dish.vessels.len() {
+        let v = dish.vessels[i]
+        if v.life != (.Withering { left: 0 }) {
+            moved[i] = kept.len()
+            v.parent = moved[v.parent]
+            kept.push(v)
+        }
+    }
+    dish.vessels = move kept
+    dish.find_closest()
+}
+
+/// Works out again which living vessel is closest to each food.
+fn Dish.find_closest(mut dish: Dish) {
+    for i in 0..dish.foods.len() {
+        let (nearest, gap) = dish.closest(dish.foods[i].at)
+        dish.foods[i].nearest = nearest
+        dish.foods[i].gap = gap
+    }
+}
+
+/// Which side of the line from `a` to `b` the point is on: positive, negative, or 0 on it.
+fn side(a: Point, b: Point, p: Point) -> f32 {
+    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+}
+
+/// Whether the stroke from `a` to `b` crosses the line from `c` to `d`.
+fn crosses(a: Point, b: Point, c: Point, d: Point) -> bool {
+    let across = side(a, b, c) * side(a, b, d)
+    let along = side(c, d, a) * side(c, d, b)
+    a.distance(b) > 0.0 && across <= 0.0 && along < 0.0
+}
+
+/// How far `p` is from the line between `a` and `b`.
+fn from_line(p: Point, a: Point, b: Point) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy).max(0.0001)
+    let on = t.max(0.0).min(1.0)
+    p.distance(Point { x: a.x + dx * on, y: a.y + dy * on })
+}

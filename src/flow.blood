@@ -1,0 +1,103 @@
+namespace plexus
+
+// Flow. Vessel width follows Murray's law, and the heart sends pulses down
+// the branches.
+
+/// How fast the supply of a tip settles, per tick.
+const SETTLE: f32 = 0.02
+/// Half the length of a pulse, in seconds.
+const PULSE: f32 = 0.2
+/// Seconds after which every pulse has long left the farthest tip.
+const SPENT: f32 = 14.0
+pub const SLOWEST: f32 = 30.0
+pub const FASTEST: f32 = 180.0
+/// The radius of a vessel with a supply of 1. Scaling every radius alike keeps Murray's law.
+const WIDTH: f32 = 1.25
+/// The heart grows no wider than this. In a crowded dish every vessel narrows alike.
+pub const WIDEST: f32 = 10.5
+const TICK: f32 = 1.0 / 60.0
+
+pub struct Heart {
+    pub rate: f32
+    /// How far through the current beat, from 0 to 1.
+    pub phase: f32
+    /// Seconds since each beat, oldest first.
+    pub beats: Vec<f32>
+}
+
+/// A resting heart that is about to beat.
+pub fn Heart.new() -> Heart {
+    Heart { rate: 60.0, phase: 1.0, beats: [] }
+}
+
+pub fn Heart.set_rate(mut heart: Heart, per_minute: f32) {
+    heart.rate = per_minute.min(FASTEST).max(SLOWEST)
+}
+
+pub fn Heart.step(mut heart: Heart) {
+    for age in mut heart.beats {
+        age = age + TICK
+    }
+    heart.phase = heart.phase + heart.rate / 60.0 * TICK
+    if heart.phase >= 1.0 {
+        heart.phase = heart.phase - 1.0
+        heart.beats.push(0.0)
+    }
+    heart.beats.retain { age => age < SPENT }
+}
+
+/// Moves the supply of every tip a little closer to what it settles to.
+pub fn Dish.settle(mut dish: Dish) {
+    for v in mut dish.vessels {
+        if v.children == 0 { v.supply = v.supply + (v.want - v.supply) * SETTLE }
+    }
+}
+
+/// Adds the supply up from the tips to the heart, so a parent's radius cubed
+/// is the sum of its children's. Then times the pulse from the heart outward.
+pub fn Dish.balance(mut dish: Dish) {
+    let n = dish.vessels.len()
+    for v in mut dish.vessels {
+        if v.life == .Fed && v.children > 0 { v.supply = 0.0 }
+    }
+    for back in 1..n {
+        let v = dish.vessels[n - back]
+        if v.life == .Fed {
+            dish.vessels[v.parent].supply = dish.vessels[v.parent].supply + v.supply
+        }
+    }
+    let width = WIDTH.min(WIDEST / dish.vessels[0].supply.max(0.001).cbrt())
+    for i in 0..n {
+        let v = dish.vessels[i]
+        if v.life == .Fed {
+            let radius = width * v.supply.cbrt()
+            dish.vessels[i].radius = radius
+            if i > 0 {
+                let parent = dish.vessels[v.parent]
+                dish.vessels[i].delay = parent.delay + parent.at.distance(v.at) / speed(radius)
+            }
+        }
+    }
+}
+
+/// How fast a pulse travels, in dish units a second. Thin vessels are slower.
+pub fn speed(radius: f32) -> f32 { 50.0 + 55.0 * radius }
+
+/// How bright a pulse can get. Thin vessels are dimmer.
+pub fn brightness(radius: f32) -> f32 { (0.2 + 0.13 * radius).min(1.0) }
+
+/// How brightly the pulse lights vessel `i` now, from 0 to 1.
+pub fn Dish.glow(dish: Dish, i: u64) -> f32 {
+    let v = dish.vessels[i]
+    if v.life != .Fed { return 0.0 }
+    let most: f32 = 0.0
+    for age in dish.heart.beats {
+        // The front of the pulse arrives after `delay`, and the peak just after.
+        let off = (age - v.delay - PULSE) / PULSE
+        if off > -1.0 && off < 1.0 {
+            let rise = 1.0 - off * off
+            most = most.max(rise * rise)
+        }
+    }
+    most * brightness(v.radius)
+}

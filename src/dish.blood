@@ -1,0 +1,164 @@
+namespace plexus
+
+// The dish: a rectangle of tissue, the vessels in it and the food they want.
+// Lengths are dish units, and one tick is a sixtieth of a second.
+
+pub const VESSEL_LIMIT: u64 = 6000
+pub const FOOD_LIMIT: u64 = 1200
+/// Length of one vessel piece.
+pub const STEP: f32 = 7.0
+/// How far a vessel can sense food.
+pub const SENSE: f32 = 190.0
+/// A vessel this close to food eats it.
+pub const REACH: f32 = 7.0
+/// Nothing grows closer to the edge than this.
+pub const MARGIN: f32 = 10.0
+/// The tips grow one piece every this many ticks.
+pub const GROW_EVERY: u32 = 7
+/// Ticks a severed vessel takes to wither away.
+pub const WITHER_TICKS: u32 = 100
+
+@derive(Copy)
+pub struct Point { pub x: f32, pub y: f32 }
+
+pub fn Point.distance(a: Point, b: Point) -> f32 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// One short piece of vessel, running from its parent's end to its own.
+/// A parent always comes before its children in the list. The heart is first
+/// and is its own parent.
+@derive(Copy)
+pub struct Vessel {
+    pub at: Point
+    pub parent: u64
+    pub children: u32
+    pub born: u32
+    /// In step with the radius cubed. A tip has its own; a parent's is the sum of its children's.
+    pub supply: f32
+    /// What the supply of a tip settles to.
+    pub want: f32
+    pub radius: f32
+    /// Seconds a pulse takes to get here from the heart.
+    pub delay: f32
+    pub life: Life
+}
+
+@derive(Copy, Eq)
+pub enum Life { Fed, Withering { left: u32 } }
+
+/// Tissue asks for a little food by itself. Visitors drop bigger morsels.
+@derive(Copy, Eq)
+pub enum Source { Tissue, Visitor }
+
+@derive(Copy)
+pub struct Food {
+    pub at: Point
+    pub source: Source
+    /// From 1 when whole to 0 when used up.
+    pub left: f32
+    /// The closest living vessel, and how far away it is.
+    pub nearest: u64
+    pub gap: f32
+}
+
+pub struct Dish {
+    pub width: f32
+    pub height: f32
+    pub vessels: Vec<Vessel>
+    pub foods: Vec<Food>
+    pub tick: u32
+    /// Whether the tissue asks for food by itself.
+    pub hungry: bool
+    pub rng: std.rand.Rng
+    pub heart: Heart
+}
+
+/// A dish whose tissue is hungry, so a network grows without any help.
+pub fn Dish.new(width: f32, height: f32, seed: u32) -> Dish {
+    let dish = Dish.bare(width, height, seed)
+    dish.hungry = true
+    for _ in 0..(width * height / 700.0).to_u64() {
+        dish.ask_for_food()
+    }
+    dish
+}
+
+/// A dish with only a heart in it.
+pub fn Dish.bare(width: f32, height: f32, seed: u32) -> Dish {
+    let rng = std.rand.seeded(seed.to_u64())
+    let at = Point {
+        x: width * rng.range_f32(0.4, 0.6)
+        y: height * rng.range_f32(0.4, 0.58)
+    }
+    let heart = Vessel {
+        at, parent: 0, children: 0, born: 0, supply: 1.0, want: 1.0
+        radius: 1.0, delay: 0.0, life: .Fed
+    }
+    Dish {
+        width, height, vessels: [heart], foods: [], tick: 0
+        hungry: false, rng, heart: Heart.new()
+    }
+}
+
+/// Moves the whole dish on by one tick.
+pub fn Dish.step(mut dish: Dish) {
+    dish.tick = dish.tick + 1
+    dish.heart.step()
+    dish.wither()
+    dish.eat()
+    if dish.hungry { dish.ask_for_food() }
+    if dish.tick % GROW_EVERY == 0 { dish.grow() }
+    dish.settle()
+    dish.balance()
+}
+
+/// Drops a visitor's food. Says no outside the dish, or when there is too much already.
+pub fn Dish.drop_food(mut dish: Dish, at: Point) -> bool {
+    if !(at.x >= 0.0 && at.y >= 0.0 && at.x <= dish.width && at.y <= dish.height) {
+        return false
+    }
+    dish.add_food(dish.inside(at), .Visitor)
+}
+
+/// The closest point to `at` where a vessel may grow.
+pub fn Dish.inside(dish: Dish, at: Point) -> Point {
+    Point {
+        x: at.x.min(dish.width - MARGIN).max(MARGIN)
+        y: at.y.min(dish.height - MARGIN).max(MARGIN)
+    }
+}
+
+pub fn Dish.living(dish: Dish) -> u64 {
+    let n: u64 = 0
+    for v in dish.vessels {
+        if v.life == .Fed { n = n + 1 }
+    }
+    n
+}
+
+pub fn Dish.add_food(mut dish: Dish, at: Point, source: Source) -> bool {
+    if dish.foods.len() >= FOOD_LIMIT { return false }
+    let (nearest, gap) = dish.closest(at)
+    dish.foods.push(Food { at, source, left: 1.0, nearest, gap })
+    true
+}
+
+/// The living vessel closest to `at`, and its distance.
+pub fn Dish.closest(dish: Dish, at: Point) -> (u64, f32) {
+    let best: u64 = 0
+    let gap = dish.vessels[0].at.distance(at)
+    for i in 1..dish.vessels.len() {
+        let v = dish.vessels[i]
+        if v.life == .Fed {
+            let d = v.at.distance(at)
+            if d < gap {
+                best = i
+                gap = d
+            }
+        }
+    }
+    (best, gap)
+}

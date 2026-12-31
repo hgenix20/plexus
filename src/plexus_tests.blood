@@ -1,0 +1,360 @@
+namespace plexus
+
+// The tests named in tears.oath.json.
+
+fn run(mut dish: Dish, ticks: u32) {
+    for _ in 0..ticks {
+        dish.step()
+    }
+}
+
+/// Drops food at a spot measured from the heart.
+fn feed(mut dish: Dish, dx: f32, dy: f32) -> Point {
+    let heart = dish.vessels[0].at
+    let at = Point { x: heart.x + dx, y: heart.y + dy }
+    assert dish.drop_food(at)
+    at
+}
+
+/// A quiet dish with a network grown toward food on every side.
+fn grown() -> Dish {
+    let dish = Dish.bare(900.0, 700.0, 5)
+    for i in 0..12u32 {
+        let (y, x) = std.f32.sin_cos(i.to_f32() * 2.4)
+        let far = 60.0 + 14.0 * i.to_f32()
+        feed(mut dish, x * far, y * far)
+        run(mut dish, 45)
+    }
+    run(mut dish, 600)
+    assert dish.foods.is_empty()
+    assert dish.vessels.len() > 60
+    dish
+}
+
+/// A dish with one long vessel running right from the heart.
+fn one_vessel(length: f32) -> Dish {
+    let dish = Dish.bare(1200.0, 700.0, 8)
+    let reached: f32 = 0.0
+    while reached < length {
+        reached = reached + 60.0
+        feed(mut dish, reached, 0.0)
+        run(mut dish, 200)
+    }
+    assert dish.foods.is_empty()
+    dish
+}
+
+fn same_place(a: Point, b: Point) -> bool { a.x == b.x && a.y == b.y }
+
+fn same_network(a: Dish, b: Dish) -> bool {
+    if a.vessels.len() != b.vessels.len() { return false }
+    for i in 0..a.vessels.len() {
+        let v = a.vessels[i]
+        let w = b.vessels[i]
+        if !same_place(v.at, w.at) || v.parent != w.parent || v.radius != w.radius {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether vessel `i` is `top` or hangs from it.
+fn is_past(dish: Dish, i: u64, top: u64) -> bool {
+    let at = i
+    while at != top {
+        if at == 0 { return false }
+        at = dish.vessels[at].parent
+    }
+    true
+}
+
+fn assert_murray(dish: Dish) {
+    let sums = Vec.filled<f32>(dish.vessels.len(), 0.0)
+    for i in 1..dish.vessels.len() {
+        let v = dish.vessels[i]
+        if v.life == .Fed { sums[v.parent] = sums[v.parent] + v.radius * v.radius * v.radius }
+    }
+    for i in 0..dish.vessels.len() {
+        let v = dish.vessels[i]
+        if v.life == .Fed && sums[i] > 0.0 {
+            let cubed = v.radius * v.radius * v.radius
+            assert (cubed - sums[i]).abs() <= cubed * 0.001
+        }
+    }
+}
+
+fn assert_inside(dish: Dish) {
+    for v in dish.vessels {
+        assert v.at.x - v.radius >= 0.0 && v.at.x + v.radius <= dish.width
+        assert v.at.y - v.radius >= 0.0 && v.at.y + v.radius <= dish.height
+    }
+}
+
+test "the same seed and the same food grow the same network" {
+    let a = Dish.new(900.0, 700.0, 42)
+    let b = Dish.new(900.0, 700.0, 42)
+    run(mut a, 200)
+    run(mut b, 200)
+    feed(mut a, 90.0, -120.0)
+    feed(mut b, 90.0, -120.0)
+    run(mut a, 300)
+    run(mut b, 300)
+    assert a.vessels.len() > 300
+    assert same_network(a, b)
+    // The food matters too: without it the network is another one.
+    let unfed = Dish.new(900.0, 700.0, 42)
+    run(mut unfed, 500)
+    assert !same_network(a, unfed)
+}
+
+test "different seeds grow different networks" {
+    let dishes: Vec<Dish> = []
+    for seed in 0..6u32 {
+        let dish = Dish.new(900.0, 700.0, seed)
+        run(mut dish, 300)
+        assert dish.vessels.len() > 100
+        for other in dishes {
+            assert !same_network(dish, other)
+        }
+        dishes.push(move dish)
+    }
+}
+
+test "vessels grow toward food" {
+    for i in 0..8u32 {
+        let (y, x) = std.f32.sin_cos(i.to_f32() * 0.785)
+        let dish = Dish.bare(900.0, 700.0, i)
+        let heart = dish.vessels[0].at
+        let food = feed(mut dish, x * 150.0, y * 150.0)
+        let gap: f32 = 150.0
+        while !dish.foods.is_empty() && dish.foods[0].gap > REACH {
+            run(mut dish, GROW_EVERY)
+            // Every new piece gets closer to the food than any before it.
+            assert dish.foods[0].gap < gap
+            gap = dish.foods[0].gap
+        }
+        assert dish.vessels.len() > 10
+        let tip = dish.vessels[dish.vessels.len() - 1].at
+        assert tip.distance(food) <= REACH
+        assert (tip.x - heart.x) * x + (tip.y - heart.y) * y > 140.0
+    }
+    // Food out of range is not sensed.
+    let far = Dish.bare(900.0, 700.0, 1)
+    feed(mut far, SENSE + 5.0, 0.0)
+    run(mut far, 300)
+    assert far.vessels.len() == 1
+}
+
+test "food is used up when a vessel reaches it" {
+    let dish = Dish.bare(900.0, 700.0, 3)
+    feed(mut dish, 100.0, 40.0)
+    while dish.foods[0].gap > REACH {
+        assert dish.foods[0].left == 1.0
+        dish.step()
+    }
+    dish.step()
+    let left = dish.foods[0].left
+    assert left < 1.0 && left > 0.0
+    run(mut dish, 10)
+    assert dish.foods[0].left < left
+    run(mut dish, 100)
+    assert dish.foods.is_empty()
+    let size = dish.vessels.len()
+    run(mut dish, 100)
+    assert dish.vessels.len() == size
+}
+
+test "a parent vessel cubed equals its children cubed" {
+    let dish = Dish.new(900.0, 700.0, 11)
+    let forks: u64 = 0
+    // It holds at every moment: while growing, after a meal and after a cut.
+    for round in 0..40u32 {
+        run(mut dish, 15)
+        if round == 15 { feed(mut dish, 130.0, 60.0) }
+        if round == 25 { dish.snip(dish.vessels[40].at, 5.0) }
+        assert_murray(dish)
+    }
+    for v in dish.vessels {
+        if v.children > 1 { forks = forks + 1 }
+    }
+    assert forks > 50
+    assert dish.vessels[0].radius > 3.0
+}
+
+test "cutting a vessel removes everything past the cut and nothing else" {
+    let whole = grown()
+    let tried: u64 = 0
+    for top in 1..whole.vessels.len() {
+        if top % 9 == 0 {
+            let dish = grown()
+            let v = dish.vessels[top]
+            let before = dish.vessels[v.parent].at
+            // A short stroke across the middle of one piece.
+            let mid = Point { x: (v.at.x + before.x) / 2.0, y: (v.at.y + before.y) / 2.0 }
+            let dx = (v.at.y - before.y) * 0.05
+            let dy = (before.x - v.at.x) * 0.05
+            let lost = dish.cut(Point { x: mid.x - dx, y: mid.y - dy }, Point { x: mid.x + dx, y: mid.y + dy })
+            let expected: Vec<Point> = []
+            for i in 0..whole.vessels.len() {
+                let past = is_past(whole, i, top)
+                assert (dish.vessels[i].life == .Fed) == !past
+                if !past { expected.push(whole.vessels[i].at) }
+            }
+            assert lost == whole.vessels.len() - expected.len()
+            assert lost > 0
+            // Once it has withered it is gone, and the rest has not moved.
+            run(mut dish, WITHER_TICKS)
+            assert dish.vessels.len() == expected.len()
+            for i in 0..expected.len() {
+                assert same_place(dish.vessels[i].at, expected[i])
+            }
+            assert_murray(dish)
+            tried = tried + 1
+        }
+    }
+    assert tried > 5
+    // A stroke through empty tissue cuts nothing.
+    let dish = grown()
+    assert dish.cut(Point { x: 1.0, y: 1.0 }, Point { x: 60.0, y: 1.0 }) == 0
+    assert dish.living() == whole.vessels.len()
+}
+
+test "a cut network grows back toward food" {
+    let dish = one_vessel(300.0)
+    let heart = dish.vessels[0].at
+    let end = Point { x: heart.x + 300.0, y: heart.y }
+    let (_, reached) = dish.closest(end)
+    assert reached <= REACH
+    let x = heart.x + 170.0
+    assert dish.cut(Point { x, y: heart.y - 60.0 }, Point { x, y: heart.y + 60.0 }) > 10
+    run(mut dish, WITHER_TICKS)
+    let (_, gap) = dish.closest(end)
+    assert gap > 120.0
+    let left = dish.living()
+    feed(mut dish, 300.0, 0.0)
+    run(mut dish, 400)
+    let (_, healed) = dish.closest(end)
+    assert healed <= REACH
+    assert dish.foods.is_empty()
+    assert dish.living() > left + 10
+
+    // Hungry tissue calls the vessels back without a visitor's help.
+    let wild = Dish.new(900.0, 700.0, 4)
+    run(mut wild, 1500)
+    let trunk: u64 = 1
+    for i in 1..wild.vessels.len() {
+        let v = wild.vessels[i]
+        if v.parent == 0 && v.radius > wild.vessels[trunk].radius { trunk = i }
+    }
+    let lost = wild.snip(wild.vessels[trunk].at, 1.0)
+    assert lost > 100
+    let bare: Vec<Point> = []
+    for v in wild.vessels {
+        let (_, away) = wild.closest(v.at)
+        if away > 60.0 { bare.push(v.at) }
+    }
+    assert bare.len() > 50
+    run(mut wild, 1500)
+    for at in bare {
+        let (_, away) = wild.closest(at)
+        assert away < 60.0
+    }
+}
+
+test "the pulse reaches near vessels before far ones" {
+    let dish = one_vessel(420.0)
+    let n = dish.vessels.len()
+    // Let every earlier pulse leave, then send a single one.
+    dish.heart.beats.clear()
+    dish.heart.phase = 0.999
+    dish.heart.rate = 0.1
+    let lit = Vec.filled<u32>(n, 0)
+    let brightest = Vec.filled<f32>(n, 0.0)
+    for tick in 1..600u32 {
+        dish.step()
+        for i in 0..n {
+            let glow = dish.glow(i)
+            if glow > 0.0 && lit[i] == 0 { lit[i] = tick }
+            brightest[i] = brightest[i].max(glow)
+        }
+    }
+    assert dish.heart.beats.len() == 1
+    for i in 1..n {
+        let parent = dish.vessels[i].parent
+        assert lit[i] > 0
+        assert lit[i] >= lit[parent]
+        assert brightest[i] > 0.1
+    }
+    let last = n - 1
+    assert lit[last] > lit[last / 2] && lit[last / 2] > lit[1]
+
+    // Thinner vessels carry a slower, dimmer pulse, all the way through a network.
+    assert speed(1.0) < speed(2.0) && speed(2.0) < speed(6.0)
+    let wide = grown()
+    for v in wide.vessels {
+        let parent = wide.vessels[v.parent]
+        assert v.delay >= parent.delay
+        assert brightness(v.radius) <= brightness(parent.radius) + 0.0001
+    }
+}
+
+test "no vessel leaves the dish" {
+    for seed in 0..4u32 {
+        let dish = Dish.new(420.0, 300.0, seed)
+        // Food all the way around the edge, on the corners, and outside it.
+        for i in 0..=10u32 {
+            let along = i.to_f32() / 10.0
+            assert dish.drop_food(Point { x: along * 420.0, y: 0.0 })
+            assert dish.drop_food(Point { x: along * 420.0, y: 300.0 })
+            assert dish.drop_food(Point { x: 0.0, y: along * 300.0 })
+            assert dish.drop_food(Point { x: 420.0, y: along * 300.0 })
+        }
+        assert !dish.drop_food(Point { x: -1.0, y: 50.0 })
+        assert !dish.drop_food(Point { x: 50.0, y: 301.0 })
+        for _ in 0..90 {
+            run(mut dish, 10)
+            assert_inside(dish)
+        }
+        // The vessels did go to the edge, and they ate everything there.
+        let (_, gap) = dish.closest(Point { x: 0.0, y: 0.0 })
+        assert gap < 30.0
+        for f in dish.foods {
+            assert f.source == .Tissue
+        }
+    }
+}
+
+test "growth stops at the vessel limit" {
+    let dish = Dish.new(1400.0, 1000.0, 9)
+    let rng = std.rand.seeded(77)
+    let rounds: u64 = 0
+    while dish.vessels.len() < VESSEL_LIMIT {
+        for _ in 0..12 {
+            dish.drop_food(Point { x: rng.range_f32(0.0, 1400.0), y: rng.range_f32(0.0, 1000.0) })
+        }
+        run(mut dish, 20)
+        rounds = rounds + 1
+        assert rounds < 2000
+    }
+    assert dish.vessels.len() == VESSEL_LIMIT
+    assert_murray(dish)
+    assert dish.vessels[0].radius <= WIDEST + 0.01
+    // There is still food to grow toward, and still no more vessels.
+    for i in 0..40u32 {
+        dish.drop_food(Point { x: 30.0 + i.to_f32() * 30.0, y: 500.0 })
+    }
+    run(mut dish, 200)
+    let waiting: u64 = 0
+    for f in dish.foods {
+        if f.gap > REACH && f.gap < SENSE { waiting = waiting + 1 }
+    }
+    assert waiting > 0
+    assert dish.vessels.len() == VESSEL_LIMIT
+    // A cut makes room again.
+    dish.snip(dish.vessels[1].at, 1.0)
+    run(mut dish, WITHER_TICKS)
+    let after = dish.vessels.len()
+    assert after < VESSEL_LIMIT
+    run(mut dish, 100)
+    assert dish.vessels.len() > after
+}

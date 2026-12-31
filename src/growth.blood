@@ -1,0 +1,127 @@
+namespace plexus
+
+// Growth. Each piece of food pulls on the vessel closest to it, and every
+// vessel that is pulled puts out one new piece toward the food.
+
+/// Tissue farther than this from every vessel is hungry.
+const HUNGER: f32 = 38.0
+/// Tissue asks for food no closer than this to other food.
+const SPACING: f32 = 27.0
+/// How strongly a vessel keeps its heading, and how far it wanders.
+const HEADING: f32 = 0.45
+const WANDER: f32 = 0.55
+/// The supply a new side branch starts with.
+const BUD: f32 = 0.15
+/// How much a visitor's food thickens the vessel that eats it.
+const FEAST: f32 = 3.0
+/// How much of a food is used up each tick.
+const BITE: f32 = 0.025
+
+/// The food pulling on one vessel.
+@derive(Copy)
+struct Pull { x: f32, y: f32, gap: f32, food: u64 }
+
+/// Picks one spot at random and puts food there if the tissue has none nearby.
+pub fn Dish.ask_for_food(mut dish: Dish) {
+    let edge = MARGIN + 6.0
+    if dish.width <= edge * 2.0 || dish.height <= edge * 2.0 { return }
+    let at = Point {
+        x: dish.rng.range_f32(edge, dish.width - edge)
+        y: dish.rng.range_f32(edge, dish.height - edge)
+    }
+    for f in dish.foods {
+        if f.at.distance(at) < SPACING { return }
+    }
+    let (_, gap) = dish.closest(at)
+    if gap > HUNGER { let _ = dish.add_food(at, .Tissue) }
+}
+
+/// Uses up food that a vessel has reached.
+pub fn Dish.eat(mut dish: Dish) {
+    let i: u64 = 0
+    while i < dish.foods.len() {
+        let f = dish.foods[i]
+        if f.gap <= REACH {
+            let bite = if f.source == .Visitor { BITE } else { BITE * 4.0 }
+            if f.source == .Visitor && f.left == 1.0 {
+                let want = dish.vessels[f.nearest].want
+                dish.vessels[f.nearest].want = (want + FEAST).min(9.0)
+            }
+            dish.foods[i].left = f.left - bite
+        }
+        i = i + 1
+    }
+    dish.foods.retain { f => f.left > 0.0 }
+}
+
+pub fn Dish.grow(mut dish: Dish) {
+    let none = Pull { x: 0.0, y: 0.0, gap: SENSE, food: 0 }
+    let pulls = Vec.filled<Pull>(dish.vessels.len(), none)
+    for i in 0..dish.foods.len() {
+        let f = dish.foods[i]
+        if f.gap > REACH && f.gap < SENSE {
+            let from = dish.vessels[f.nearest].at
+            let p = pulls[f.nearest]
+            p.x = p.x + (f.at.x - from.x) / f.gap
+            p.y = p.y + (f.at.y - from.y) / f.gap
+            if f.gap < p.gap {
+                p.gap = f.gap
+                p.food = i
+            }
+            pulls[f.nearest] = p
+        }
+    }
+    for i in 0..pulls.len() {
+        if dish.vessels.len() >= VESSEL_LIMIT { return }
+        if pulls[i].gap < SENSE { dish.sprout(i, pulls[i]) }
+    }
+}
+
+/// Adds one piece to vessel `from`. It must end closer to the closest food.
+/// If wandering would not get it there, it goes straight.
+fn Dish.sprout(mut dish: Dish, from: u64, pull: Pull) {
+    let v = dish.vessels[from]
+    let food = dish.foods[pull.food].at
+    let before = dish.vessels[v.parent].at
+    let ahead = toward(before, v.at)
+    let wanted = toward(Point { x: 0.0, y: 0.0 }, Point { x: pull.x, y: pull.y })
+    let wander = dish.rng.range_f32(-WANDER, WANDER)
+    let aim = toward(Point { x: 0.0, y: 0.0 }, Point {
+        x: wanted.x + ahead.x * HEADING - wanted.y * wander
+        y: wanted.y + ahead.y * HEADING + wanted.x * wander
+    })
+    let at = dish.inside(Point { x: v.at.x + aim.x * STEP, y: v.at.y + aim.y * STEP })
+    if at.distance(food) > pull.gap - STEP * 0.3 {
+        let straight = toward(v.at, food)
+        at = Point { x: v.at.x + straight.x * STEP, y: v.at.y + straight.y * STEP }
+    }
+    // A tip that grows on keeps its width. A side branch starts as a thin bud.
+    let extends = v.children == 0 && from != 0
+    dish.add_vessel(Vessel {
+        at, parent: from, children: 0, born: dish.tick
+        supply: if extends { v.supply } else { BUD }
+        want: if extends { v.want } else { 1.0 }
+        radius: 0.0, delay: 0.0, life: .Fed
+    })
+}
+
+/// Adds a vessel, and tells the food that it may now be the closest.
+fn Dish.add_vessel(mut dish: Dish, vessel: Vessel) {
+    let index = dish.vessels.len()
+    dish.vessels.push(vessel)
+    dish.vessels[vessel.parent].children = dish.vessels[vessel.parent].children + 1
+    for i in 0..dish.foods.len() {
+        let gap = dish.foods[i].at.distance(vessel.at)
+        if gap < dish.foods[i].gap {
+            dish.foods[i].gap = gap
+            dish.foods[i].nearest = index
+        }
+    }
+}
+
+/// The direction from `a` to `b`, one unit long, or zero if they are the same.
+fn toward(a: Point, b: Point) -> Point {
+    let d = a.distance(b)
+    if d < 0.0001 { return Point { x: 0.0, y: 0.0 } }
+    Point { x: (b.x - a.x) / d, y: (b.y - a.y) / d }
+}
