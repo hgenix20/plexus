@@ -2,6 +2,15 @@
 
 Plexus is a living network of blood vessels that you can play with in a web browser. Drop food and the vessels branch and grow toward it. Cut a vessel and everything past the cut withers, then the network heals. A heartbeat sends a pulse out through every branch.
 
+**[Play it in your browser](https://hgenix20.github.io/plexus/)**
+
+![A network of red blood vessels spreading from a small heart across pink tissue](plexus.png)
+
+I built this with Blood, Sweat, and Tears, from [one prompt](PROMPT.md). It's written in
+[Blood](https://blood-lang.org), [Sweat](https://github.com/hgenix20/sweat) ran the AI agent, and
+[Tears](https://github.com/hgenix20/tears) sealed the result. [REPORT.md](REPORT.md) covers how
+that went and how the three compare with a mainstream setup.
+
 ## Play
 
 | | Mouse | Touch | Keyboard |
@@ -39,3 +48,7 @@ All growth, cutting, healing, flow and vessel width is Blood code in `src/`. Jav
 | `docs/plexus.js` | Input, links, controls and the clock |
 | `docs/paint.js` | Drawing with WebGL 2, or a plain canvas without it |
 | `docs/svg.js` | The saved picture |
+
+## License
+
+MIT. See `LICENSE`.
